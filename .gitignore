@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+taxonomy_tag.db
+taxonomy_tag.db-wal
+taxonomy_tag.db-shm
+*.db
+*.db-wal
+*.db-shm
