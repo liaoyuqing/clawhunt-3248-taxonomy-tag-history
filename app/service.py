@@ -263,6 +263,9 @@ def resolve_snapshot(
     session: Session, *, tag_id: str, principal: Principal, version: int
 ) -> schemas.TagView:
     tag = _load_tag(session, tag_id, principal)
+    # 路由层已用 Query(ge=1, le=2**31-1) 挡掉非整数/0/负数/超大值，这里再做一次业务边界，
+    # 并显式 int() 转换，确保进入 SQL 过滤的一定是已校验的整数。
+    version = int(version)
     if version < 1 or version > tag.version:
         raise InvalidVersionError(f"version 必须在 1 到 {tag.version} 之间")
     if version == tag.version:

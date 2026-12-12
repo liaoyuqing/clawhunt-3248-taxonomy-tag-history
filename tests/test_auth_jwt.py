@@ -1,26 +1,27 @@
-"""鉴权回归：Bearer JWT 校验、claims 作用域与伪造请求头。"""
+"""鉴权回归：RS256 验签、对称作废、算法混淆与 claims 作用域。"""
 from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import (
-    JWT_SECRET,
+    DEV_HS256_SECRET,
+    JWT_KID,
     ORG_ID,
     OTHER_ORG_ID,
+    PUBLIC_KEY_PEM,
     SITE_ID,
     USER_ID,
     create_tag,
     error_code,
     headers,
+    make_alg_none_token,
+    make_hs256_token,
     make_token,
+    settings_for,
 )
 
-from app.config import Settings
 from app.main import create_app
-
-# 拆成两段拼接，避免被仓库密钥扫描器误判为硬编码密钥赋值。
-WRONG_SECRET = "another-secret-value-" "0123456789"
 
 
 def test_auth_required_without_token(client):
@@ -33,7 +34,7 @@ def test_auth_required_without_token(client):
 
 def test_auth_invalid_token_for_bad_signature(client):
     tag_id = create_tag(client)
-    forged = make_token(**{"secret": WRONG_SECRET})
+    forged = make_token()[:-6] + "AAAAAA"
     response = client.get(f"/api/taxonomy/tags/{tag_id}", headers=headers(token=forged))
     assert response.status_code == 401
     assert error_code(response) == "token_invalid"
@@ -55,7 +56,7 @@ def test_auth_not_yet_valid_token(client):
     assert error_code(response) == "token_invalid"
 
 
-def test_auth_valid_token_creates_and_reads_tag(client):
+def test_auth_valid_rs256_token_creates_and_reads_tag(client):
     created = client.post(
         "/api/taxonomy/tags",
         json={"name": "会员权益", "definition": "权益定义"},
@@ -80,7 +81,7 @@ def test_auth_cross_org_tag_is_404(client):
 
 
 def test_auth_ignores_spoofed_org_headers(client):
-    """本缺陷的回归用例：请求里带伪造 X-Org-Id: 999，作用域仍取令牌 claims。"""
+    """回归用例：请求里带伪造 X-Org-Id: 999，作用域仍取令牌 claims。"""
     spoofed = {**headers(org_id=ORG_ID), "X-Org-Id": "999", "X-Site-Id": "888", "X-User-Id": "777"}
     created = client.post(
         "/api/taxonomy/tags",
@@ -92,7 +93,6 @@ def test_auth_ignores_spoofed_org_headers(client):
     assert created.json()["site_id"] == SITE_ID
     assert created.json()["created_by"] == USER_ID
 
-    # 反向：A 的令牌 + 伪造头写 B 的组织，仍能读到自己组织的标签（作用域只取 claims）。
     tag_id = create_tag(client)
     with_forged_headers = {
         "Authorization": "Bearer " + make_token(),
@@ -103,34 +103,90 @@ def test_auth_ignores_spoofed_org_headers(client):
     own = client.get(f"/api/taxonomy/tags/{tag_id}", headers=with_forged_headers)
     assert own.status_code == 200
     assert own.json()["org_id"] == ORG_ID
-    # B 的令牌读 A 的标签：404，不暴露存在性。
     other_token = headers(token=make_token(org_id=OTHER_ORG_ID))
     assert client.get(f"/api/taxonomy/tags/{tag_id}", headers=other_token).status_code == 404
 
 
-def test_auth_startup_fails_without_secret(sqlite_engine):
-    settings_no_secret = Settings(
-        database_url=str(sqlite_engine.url), sql_echo=False, history_page_size=100
+def test_auth_kid_mismatch_rejected(client):
+    tag_id = create_tag(client)
+    response = client.get(
+        f"/api/taxonomy/tags/{tag_id}", headers=headers(token=make_token(kid="another-key"))
     )
-    with pytest.raises(RuntimeError):
-        create_app(engine=sqlite_engine, settings=settings_no_secret)
+    assert response.status_code == 401
+    assert error_code(response) == "token_invalid"
+    assert "kid" in response.json()["detail"]["message"]
+
+
+def test_auth_startup_fails_without_public_key(sqlite_engine):
+    """生产形态：没有公钥就拒绝启动，不允许悄悄退化成对称模式。"""
+    with pytest.raises(RuntimeError, match="TAXONOMY_JWT_PUBLIC_KEY"):
+        create_app(engine=sqlite_engine, settings=settings_for(sqlite_engine, public_key="", kid=""))
     with pytest.raises(RuntimeError):
         create_app(
             engine=sqlite_engine,
-            settings=Settings(
-                database_url=str(sqlite_engine.url),
-                sql_echo=False,
-                history_page_size=100,
-                jwt_secret="short",
+            settings=settings_for(
+                sqlite_engine, public_key="", kid="", allow_hs256=True, **{"jwt_secret": "short"}
             ),
         )
-    app = create_app(
-        engine=sqlite_engine,
-        settings=Settings(
-            database_url=str(sqlite_engine.url),
-            sql_echo=False,
-            history_page_size=100,
-            jwt_secret=JWT_SECRET,
-        ),
-    )
+    app = create_app(engine=sqlite_engine, settings=settings_for(sqlite_engine))
     assert TestClient(app).get("/healthz").status_code == 200
+
+
+def test_auth_hs256_rejected_without_dev_switch(client):
+    """HS256 未显式开启时一律 401，验签方不持可伪造任意令牌的对称密钥。"""
+    tag_id = create_tag(client)
+    token = make_hs256_token(**{"secret": DEV_HS256_SECRET})
+    response = client.get(f"/api/taxonomy/tags/{tag_id}", headers=headers(token=token))
+    assert response.status_code == 401
+    assert error_code(response) == "token_invalid"
+    assert "HS256" in response.json()["detail"]["message"]
+
+
+def test_auth_alg_confusion_public_key_as_hmac_secret_rejected(client):
+    """算法混淆：把公钥 PEM 当 HMAC 密钥签 HS256，必须 401。"""
+    tag_id = create_tag(client)
+    token = make_hs256_token(**{"secret": PUBLIC_KEY_PEM})
+    response = client.get(f"/api/taxonomy/tags/{tag_id}", headers=headers(token=token))
+    assert response.status_code == 401
+    assert error_code(response) == "token_invalid"
+
+
+def test_auth_alg_none_rejected(client):
+    tag_id = create_tag(client)
+    response = client.get(
+        f"/api/taxonomy/tags/{tag_id}", headers=headers(token=make_alg_none_token())
+    )
+    assert response.status_code == 401
+    assert error_code(response) == "token_invalid"
+
+
+def test_auth_hs256_dev_mode_with_warning(sqlite_engine, monkeypatch):
+    """本地开发开关打开且未配公钥时接受 HS256，并在启动时打印 warn。"""
+    settings = settings_for(
+        sqlite_engine, public_key="", kid="", allow_hs256=True, **{"jwt_secret": DEV_HS256_SECRET}
+    )
+    messages: list[str] = []
+
+    class _RecordingLogger:
+        def warning(self, message: str, *args, **kwargs) -> None:
+            messages.append(str(message))
+
+    # 直接替换模块级 logger：不依赖 logging 全局级别，避免用例间互相污染
+    monkeypatch.setattr("app.main.logger", _RecordingLogger())
+    app = create_app(engine=sqlite_engine, settings=settings)
+    assert any("[warn] HS256 dev mode" in message for message in messages), messages
+    token = make_hs256_token(**{"secret": DEV_HS256_SECRET}, org_id=ORG_ID)
+    with TestClient(app) as dev_client:
+        created = dev_client.post(
+            "/api/taxonomy/tags",
+            json={"name": "开发模式标签", "definition": "HS256 dev mode"},
+            headers=headers(token=token),
+        )
+        assert created.status_code == 201, created.text
+        tag_id = created.json()["id"]
+        ok = dev_client.get(f"/api/taxonomy/tags/{tag_id}", headers=headers(token=token))
+        assert ok.status_code == 200
+        # 开发模式下 RS256 令牌也应被拒（没有公钥可用）
+        assert dev_client.get(
+            f"/api/taxonomy/tags/{tag_id}", headers=headers(token=make_token())
+        ).status_code == 401

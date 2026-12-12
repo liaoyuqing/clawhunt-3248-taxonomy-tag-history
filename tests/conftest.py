@@ -1,5 +1,6 @@
 """pytest 公共夹具：默认 SQLite，设置 TEST_DATABASE_URL 后追加 PG16 用例。
 
+令牌用临时生成的 RSA 2048 密钥对签发（RS256），私钥只存在于测试进程内存里，仓库不含私钥。
 PG16 用例在独立 schema ch3248_test 中建表，跑完即删，不影响同库中其它人的对象。
 """
 from __future__ import annotations
@@ -11,6 +12,8 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -31,8 +34,35 @@ OTHER_ORG_ID = "44444444-4444-4444-8444-444444444444"
 OTHER_SITE_ID = "55555555-5555-4555-8555-555555555555"
 OTHER_USER_ID = "66666666-6666-4666-8666-666666666666"
 PG_SCHEMA = "ch3248_test"
-# 只用于测试的固定密钥，长度需通过 create_app 的最小长度校验；生产密钥只从环境变量读。
-JWT_SECRET = "unit-test-secret-value-not-for-production"
+JWT_KID = "ch3248-test-key"
+
+
+def _generate_keypair() -> tuple[str, str]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    public_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    return private_pem, public_pem
+
+
+# 进程内一次性生成：测试用的私钥不落盘、不入库
+PRIVATE_KEY_PEM, PUBLIC_KEY_PEM = _generate_keypair()
+# 只用于 HS256 开发模式的对称夹具，长度需通过 create_app 的最小长度校验
+DEV_HS256_SECRET = "dev-only-hs256-secret-value-0123456789"
+
+
+def _claims(org_id, site_id, user_id, exp_delta, nbf_delta) -> dict:
+    now = int(time.time())
+    claims = {"sub": user_id, "org_id": org_id, "site_id": site_id, "exp": now + exp_delta, "iat": now}
+    if nbf_delta is not None:
+        claims["nbf"] = now + nbf_delta
+    return claims
 
 
 def make_token(
@@ -42,13 +72,36 @@ def make_token(
     user_id: str = USER_ID,
     exp_delta: int = 3600,
     nbf_delta: int | None = None,
-    secret: str = JWT_SECRET,
+    kid: str | None = JWT_KID,
+    private_key: str = PRIVATE_KEY_PEM,
 ) -> str:
-    now = int(time.time())
-    claims = {"sub": user_id, "org_id": org_id, "site_id": site_id, "exp": now + exp_delta, "iat": now}
-    if nbf_delta is not None:
-        claims["nbf"] = now + nbf_delta
-    return encode_token(claims, secret)
+    claims = _claims(org_id, site_id, user_id, exp_delta, nbf_delta)
+    return encode_token(claims, private_key=private_key, alg="RS256", kid=kid)
+
+
+def make_hs256_token(
+    *,
+    secret: str,
+    org_id: str = ORG_ID,
+    site_id: str = SITE_ID,
+    user_id: str = USER_ID,
+    exp_delta: int = 3600,
+) -> str:
+    return encode_token(
+        _claims(org_id, site_id, user_id, exp_delta, None), secret=secret, alg="HS256"
+    )
+
+
+def make_alg_none_token(*, org_id: str = ORG_ID, site_id: str = SITE_ID, user_id: str = USER_ID) -> str:
+    import base64
+    import json
+
+    def enc(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    header = enc(json.dumps({"alg": "none", "typ": "JWT"}).encode())
+    payload = enc(json.dumps(_claims(org_id, site_id, user_id, 3600, None)).encode())
+    return f"{header}.{payload}."
 
 
 def headers(
@@ -58,7 +111,8 @@ def headers(
     *,
     token: str | None = None,
 ) -> dict[str, str]:
-    return {"Authorization": "Bearer " + (token if token is not None else make_token(org_id=org_id, site_id=site_id, user_id=user_id))}
+    value = token if token is not None else make_token(org_id=org_id, site_id=site_id, user_id=user_id)
+    return {"Authorization": "Bearer " + value}
 
 
 def create_tag(client: TestClient, **overrides) -> str:
@@ -89,6 +143,18 @@ def sqlite_url_for(tmp_path: Path) -> str:
     return "sqlite:///" + (tmp_path / "taxonomy.db").as_posix()
 
 
+def settings_for(engine, *, public_key: str = PUBLIC_KEY_PEM, kid: str = JWT_KID, **overrides) -> Settings:
+    base = dict(
+        database_url=str(engine.url),
+        sql_echo=False,
+        history_page_size=100,
+        jwt_public_key=public_key,
+        jwt_kid=kid,
+    )
+    base.update(overrides)
+    return Settings(**base)
+
+
 @pytest.fixture()
 def sqlite_engine(tmp_path):
     engine = create_engine_from_url(sqlite_url_for(tmp_path))
@@ -99,10 +165,7 @@ def sqlite_engine(tmp_path):
 
 @pytest.fixture()
 def client(sqlite_engine):
-    settings = Settings(
-        database_url=str(sqlite_engine.url), sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
-    )
-    with TestClient(create_app(engine=sqlite_engine, settings=settings)) as test_client:
+    with TestClient(create_app(engine=sqlite_engine, settings=settings_for(sqlite_engine))) as test_client:
         yield test_client
 
 
@@ -157,10 +220,7 @@ def pg_engine(pg_url: str):
 
 @pytest.fixture()
 def pg_client(pg_engine):
-    settings = Settings(
-        database_url=str(pg_engine.url), sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
-    )
-    with TestClient(create_app(engine=pg_engine, settings=settings)) as test_client:
+    with TestClient(create_app(engine=pg_engine, settings=settings_for(pg_engine))) as test_client:
         yield test_client
 
 

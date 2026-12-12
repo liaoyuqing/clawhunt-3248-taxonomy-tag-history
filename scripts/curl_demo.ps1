@@ -1,5 +1,6 @@
-﻿# 复现 README 中的 curl 示例：先启动 uvicorn，设置 DEMO_BASE_URL 与 TAXONOMY_JWT_SECRET。
-# 令牌由仓库里的 app.security.encode_token 现场签发（只读环境变量里的密钥）。
+﻿# 复现 README 中的 curl 示例：先启动 uvicorn，设置 DEMO_BASE_URL 与 DEMO_PRIVATE_KEY_PATH。
+# 令牌由仓库里的 app.security.encode_token 用本地私钥签 RS256（服务端只用公钥验签）。
+# 可用 python scripts/dev_token.py --out-dir <临时目录> 生成密钥对与示例令牌。
 param(
     [string]$BaseUrl = $env:DEMO_BASE_URL
 )
@@ -7,8 +8,11 @@ $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
     throw "请先设置 DEMO_BASE_URL（例：DEMO_BASE_URL=http://<host>:8123）"
 }
-if ([string]::IsNullOrWhiteSpace($env:TAXONOMY_JWT_SECRET)) {
-    throw "请先设置 TAXONOMY_JWT_SECRET（必须与服务启动时的密钥一致）"
+if ([string]::IsNullOrWhiteSpace($env:DEMO_PRIVATE_KEY_PATH)) {
+    throw "请先设置 DEMO_PRIVATE_KEY_PATH（指向与服务端 TAXONOMY_JWT_PUBLIC_KEY 配对的私钥 PEM）"
+}
+if (-not (Test-Path -LiteralPath $env:DEMO_PRIVATE_KEY_PATH)) {
+    throw "DEMO_PRIVATE_KEY_PATH 指向的文件不存在：$env:DEMO_PRIVATE_KEY_PATH"
 }
 $python = if ($env:DEMO_PYTHON) { $env:DEMO_PYTHON } else { "python" }
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -24,7 +28,9 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function New-Token([string]$orgId, [string]$siteId, [string]$userId) {
     $code = "import os,time;from app.security import encode_token;now=int(time.time());" +
-        "print(encode_token({'sub':'$userId','org_id':'$orgId','site_id':'$siteId','exp':now+3600,'iat':now}, os.environ['TAXONOMY_JWT_SECRET']))"
+        "priv=open(os.environ['DEMO_PRIVATE_KEY_PATH'],encoding='utf-8').read();" +
+        "print(encode_token({'sub':'$userId','org_id':'$orgId','site_id':'$siteId','exp':now+3600,'iat':now}," +
+        "private_key=priv,alg='RS256',kid=(os.environ.get('TAXONOMY_JWT_KID') or None)))"
     $token = & $python -c $code
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token)) {
         throw "签发演示令牌失败：检查 DEMO_PYTHON 是否指向装好依赖的解释器，且在仓库根目录运行"
@@ -76,6 +82,7 @@ $stale = Save-Body "stale.json" '{"name":"越界写","expected_version":1}'
 Invoke-Step "6. 过期版本写入被拒 409" (@("-X", "PATCH", "$BaseUrl/api/taxonomy/tags/$tagId") + $json + $auth + @("-d", "@$stale"))
 
 Invoke-Step "7. 版本越界 422" ($auth + @("$BaseUrl/api/taxonomy/tags/${tagId}?version=99"))
+Invoke-Step "7b. 非法 version 参数 422 validation_error（不落库）" ($auth + @("$BaseUrl/api/taxonomy/tags/${tagId}?version=abc"))
 
 Invoke-Step "8. 跨组织 404（不泄露存在性）" ($authOther + @("$BaseUrl/api/taxonomy/tags/$tagId"))
 

@@ -85,7 +85,12 @@ def get_tag_history(
 def get_tag(
     tag_id: str,
     request: Request,
-    version: int | None = Query(default=None, ge=1, description="不传返回当前版本，传则返回该版本快照"),
+    version: int | None = Query(
+        default=None,
+        ge=1,
+        le=2**31 - 1,
+        description="不传返回当前版本；传则返回该版本快照，必须落在 1..当前版本，越界 422",
+    ),
     principal: Principal = Depends(get_principal),
 ) -> schemas.TagView:
     engine = _engine(request)

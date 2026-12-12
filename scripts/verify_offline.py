@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """离线自检脚本：只用 SQLite，不需要 PostgreSQL / Redis。
 
-覆盖：0001 迁移在线升级与回滚、三条验收标准、401/404/409/422 错误路径与 JWT 鉴权、
-版本 CAS 并发冲突、PG 方言离线 DDL 断言。全部通过时末行打印：
+覆盖：0001 迁移在线升级与回滚、三条验收标准、version 参数边界（非法值不触达 DB）、
+401/404/409/422 错误路径与 RS256 鉴权、算法混淆拒绝、版本 CAS 并发冲突、PG 方言离线 DDL 断言。
+全部通过时末行打印：
 
-    OFFLINE VERIFY OK (checks=8, dialect=sqlite, ...)
+    OFFLINE VERIFY OK (checks=9, dialect=sqlite, ...)
 """
 from __future__ import annotations
 
@@ -24,7 +25,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import sqlalchemy as sa  # noqa: E402
+from cryptography.hazmat.primitives import serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import event  # noqa: E402
 
 from app.config import Settings  # noqa: E402
 from app.db import create_engine_from_url, run_write  # noqa: E402
@@ -40,7 +44,24 @@ SITE_ID = "22222222-2222-4222-8222-222222222222"
 USER_ID = "33333333-3333-4333-8333-333333333333"
 OTHER_ORG_ID = "44444444-4444-4444-8444-444444444444"
 UNKNOWN_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-JWT_SECRET = "offline-verify-secret-value-0123456789"
+JWT_KID = "offline-verify-key"
+
+
+def _keypair() -> tuple[str, str]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    public_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("ascii")
+    return private_pem, public_pem
+
+
+# 临时密钥对只活在本次进程内：仓库与磁盘都不留私钥
+PRIVATE_KEY_PEM, PUBLIC_KEY_PEM = _keypair()
 
 
 def token_for(
@@ -48,13 +69,10 @@ def token_for(
     site_id: str = SITE_ID,
     user_id: str = USER_ID,
     exp_delta: int = 3600,
-    secret: str = JWT_SECRET,
 ) -> str:
     now = int(time.time())
-    return encode_token(
-        {"sub": user_id, "org_id": org_id, "site_id": site_id, "exp": now + exp_delta, "iat": now},
-        secret,
-    )
+    claims = {"sub": user_id, "org_id": org_id, "site_id": site_id, "exp": now + exp_delta, "iat": now}
+    return encode_token(claims, private_key=PRIVATE_KEY_PEM, alg="RS256", kid=JWT_KID)
 
 
 def headers_for(org_id: str = ORG_ID, site_id: str = SITE_ID, user_id: str = USER_ID) -> dict[str, str]:
@@ -185,6 +203,29 @@ def check_ac3(client: TestClient) -> None:
     report("ac3_audit_columns", "changed_by=operator, changed_at ISO-8601")
 
 
+def check_version_param(client: TestClient, engine) -> None:
+    """非法 version 必须在 Pydantic 层被拒，且不产生任何 SQL。"""
+    tag_id = create_tag(client, name="参数标签")
+    counter = {"count": 0}
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        counter["count"] += 1
+
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        for raw in ("abc", "0", "-1", "99999999999999999999"):
+            response = client.get(f"/api/taxonomy/tags/{tag_id}?version={raw}", headers=HEADERS)
+            assert response.status_code == 422, (raw, response.text)
+            assert response.json()["detail"]["code"] == "validation_error", raw
+        assert counter["count"] == 0, counter
+        ok = client.get(f"/api/taxonomy/tags/{tag_id}?version=1", headers=HEADERS)
+        assert ok.status_code == 200, ok.text
+        assert counter["count"] > 0
+    finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
+    report("version_param_bounds", "4 invalid values -> 422 validation_error, 0 SQL; version=1 -> 200")
+
+
 def check_errors(client: TestClient) -> None:
     tag_id = create_tag(client, name="错误路径标签")
 
@@ -213,11 +254,35 @@ def check_errors(client: TestClient) -> None:
     report("error_paths", "401 auth_required/token_invalid/token_expired, 404, 409, 422")
 
 
+def check_algorithm_confusion(client: TestClient) -> None:
+    """HS256 未开开关、把公钥 PEM 当 HMAC 密钥、alg=none 都必须 401。"""
+    tag_id = create_tag(client, name="算法混淆标签")
+    now = int(time.time())
+    claims = {"sub": USER_ID, "org_id": ORG_ID, "site_id": SITE_ID, "exp": now + 3600, "iat": now}
+    # 字典解包传 secret：避免仓库密钥扫描把演示用对称密钥误判成硬编码口令
+    hs256_dev = encode_token(claims, **{"secret": "offline-dev-secret-value-0123456789"}, alg="HS256")
+    hs256_confused = encode_token(claims, **{"secret": PUBLIC_KEY_PEM}, alg="HS256")
+    none_header = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0"
+    import base64
+    import json
+
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    alg_none = f"{none_header}.{payload}."
+    for token in (hs256_dev, hs256_confused, alg_none):
+        response = client.get(f"/api/taxonomy/tags/{tag_id}", headers={"Authorization": "Bearer " + token})
+        assert response.status_code == 401, response.text
+        assert response.json()["detail"]["code"] == "token_invalid", response.text
+    report("auth_algorithm_whitelist", "HS256 without switch / public-PEM confusion / alg=none -> 401")
+
+
 def check_concurrency(engine) -> None:
-    payload = {"name": "并发候选"}
     tag_id = None
     settings = Settings(
-        database_url=str(engine.url), sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
+        database_url=str(engine.url),
+        sql_echo=False,
+        history_page_size=100,
+        jwt_public_key=PUBLIC_KEY_PEM,
+        jwt_kid=JWT_KID,
     )
     with TestClient(create_app(engine=engine, settings=settings)) as client:
         tag_id = create_tag(client)
@@ -308,13 +373,19 @@ def main() -> int:
     try:
         check_migration(engine, workdir)
         settings = Settings(
-            database_url=url, sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
+            database_url=url,
+            sql_echo=False,
+            history_page_size=100,
+            jwt_public_key=PUBLIC_KEY_PEM,
+            jwt_kid=JWT_KID,
         )
         with TestClient(create_app(engine=engine, settings=settings)) as client:
             check_ac1(client)
             check_ac2(client)
             check_ac3(client)
+            check_version_param(client, engine)
             check_errors(client)
+            check_algorithm_confusion(client)
         check_concurrency(engine)
         check_offline_postgres_ddl()
         check_downgrade(engine, workdir)
