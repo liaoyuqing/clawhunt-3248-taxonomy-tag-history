@@ -12,12 +12,14 @@ class Settings:
     database_url: str
     sql_echo: bool
     history_page_size: int
+    jwt_secret: str = ""
 
 
 def get_settings() -> Settings:
-    """读取环境变量；缺失时使用 SQLite 文件库，便于本机跑通与离线校验。"""
+    """读取环境变量；令牌密钥缺失时返回空串，由 create_app 拒绝启动。"""
     return Settings(
         database_url=os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL),
         sql_echo=os.environ.get("SQL_ECHO", "0").strip() == "1",
         history_page_size=int(os.environ.get("HISTORY_PAGE_SIZE", "100")),
+        jwt_secret=os.environ.get("TAXONOMY_JWT_SECRET", "").strip(),
     )

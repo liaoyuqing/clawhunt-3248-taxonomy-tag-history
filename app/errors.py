@@ -27,9 +27,25 @@ class VersionNotFoundError(AppError):
     code = "version_not_found"
 
 
-class ForbiddenError(AppError):
-    status_code = 403
-    code = "org_forbidden"
+class AuthRequiredError(AppError):
+    """没有携带 Authorization 头或头为空。"""
+
+    status_code = 401
+    code = "auth_required"
+
+
+class TokenInvalidError(AppError):
+    """令牌格式、算法、签名、claims 不合法。"""
+
+    status_code = 401
+    code = "token_invalid"
+
+
+class TokenExpiredError(AppError):
+    """令牌 exp 已过期。"""
+
+    status_code = 401
+    code = "token_expired"
 
 
 class VersionConflictError(AppError):
@@ -60,8 +76,3 @@ class InvalidParentError(AppError):
 class InvalidFieldError(AppError):
     status_code = 422
     code = "invalid_field"
-
-
-class IdentityError(AppError):
-    status_code = 401
-    code = "missing_identity"

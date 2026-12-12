@@ -1,42 +1,43 @@
-"""调用方身份解析（鉴权工单未就绪时的桩）。
+"""身份解析：只接受 Authorization: Bearer <JWT>，作用域只从令牌 claims 取。
 
-约定：网关注入 X-Org-Id / X-Site-Id / X-User-Id 三个请求头，值为 UUID。
-接入统一鉴权后，把 get_caller 换成从令牌解析即可，业务层无需改动。
+X-Org-Id / X-Site-Id / X-User-Id 这类请求头一律忽略：上游网关若未剥离客户端自带的同名头，
+从请求头回退身份就会把不同组织的标签串给别人，这是本单明确排除的越权路径。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fastapi import Header
+from fastapi import Header, Request
 
-from app.errors import IdentityError
+from app.errors import AuthRequiredError, TokenInvalidError
 from app.schemas import canonical_uuid
+from app.security import decode_token
 
 
 @dataclass(frozen=True)
-class Caller:
+class Principal:
     org_id: str
     site_id: str
     user_id: str
 
 
-def get_caller(
-    x_org_id: str | None = Header(default=None, alias="X-Org-Id"),
-    x_site_id: str | None = Header(default=None, alias="X-Site-Id"),
-    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
-) -> Caller:
-    missing = [
-        name
-        for name, value in (("X-Org-Id", x_org_id), ("X-Site-Id", x_site_id), ("X-User-Id", x_user_id))
-        if value is None or not value.strip()
-    ]
-    if missing:
-        raise IdentityError("缺少请求头: " + ", ".join(missing))
+def get_principal(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Principal:
+    """校验 Bearer 令牌并返回调用方作用域；缺失 401 auth_required，非法 401 token_invalid。"""
+    if authorization is None or not authorization.strip():
+        raise AuthRequiredError("缺少 Authorization: Bearer 令牌")
+    scheme, _, token = authorization.strip().partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise TokenInvalidError("Authorization 头必须是 Bearer <token> 格式")
+    claims = decode_token(token.strip(), request.app.state.settings.jwt_secret)
     try:
-        org_id = canonical_uuid(x_org_id)
-        site_id = canonical_uuid(x_site_id)
-        user_id = canonical_uuid(x_user_id)
+        org_id = canonical_uuid(claims["org_id"])
+        site_id = canonical_uuid(claims["site_id"])
+        user_id = canonical_uuid(claims["sub"])
     except ValueError as exc:
-        raise IdentityError("请求头不是合法 UUID: " + str(exc), status_code=422, code="invalid_identity") from exc
-    assert org_id is not None and site_id is not None and user_id is not None
-    return Caller(org_id=org_id, site_id=site_id, user_id=user_id)
+        raise TokenInvalidError("令牌 claims 里的 org_id/site_id/sub 必须是 UUID") from exc
+    if not org_id or not site_id or not user_id:
+        raise TokenInvalidError("令牌 claims 里的 org_id/site_id/sub 必须是 UUID")
+    return Principal(org_id=org_id, site_id=site_id, user_id=user_id)

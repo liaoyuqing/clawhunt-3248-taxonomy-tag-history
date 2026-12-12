@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """离线自检脚本：只用 SQLite，不需要 PostgreSQL / Redis。
 
-覆盖：0001 迁移在线升级与回滚、三条验收标准、401/403/404/409/422 错误路径、
+覆盖：0001 迁移在线升级与回滚、三条验收标准、401/404/409/422 错误路径与 JWT 鉴权、
 版本 CAS 并发冲突、PG 方言离线 DDL 断言。全部通过时末行打印：
 
     OFFLINE VERIFY OK (checks=8, dialect=sqlite, ...)
@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -27,9 +28,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.config import Settings  # noqa: E402
 from app.db import create_engine_from_url, run_write  # noqa: E402
+from app.deps import Principal  # noqa: E402
 from app.errors import VersionConflictError  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.schemas import TagUpdate  # noqa: E402
+from app.security import encode_token  # noqa: E402
 from app.service import update_tag  # noqa: E402
 
 ORG_ID = "11111111-1111-4111-8111-111111111111"
@@ -37,8 +40,29 @@ SITE_ID = "22222222-2222-4222-8222-222222222222"
 USER_ID = "33333333-3333-4333-8333-333333333333"
 OTHER_ORG_ID = "44444444-4444-4444-8444-444444444444"
 UNKNOWN_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+JWT_SECRET = "offline-verify-secret-value-0123456789"
 
-HEADERS = {"X-Org-Id": ORG_ID, "X-Site-Id": SITE_ID, "X-User-Id": USER_ID}
+
+def token_for(
+    org_id: str = ORG_ID,
+    site_id: str = SITE_ID,
+    user_id: str = USER_ID,
+    exp_delta: int = 3600,
+    secret: str = JWT_SECRET,
+) -> str:
+    now = int(time.time())
+    return encode_token(
+        {"sub": user_id, "org_id": org_id, "site_id": site_id, "exp": now + exp_delta, "iat": now},
+        secret,
+    )
+
+
+def headers_for(org_id: str = ORG_ID, site_id: str = SITE_ID, user_id: str = USER_ID) -> dict[str, str]:
+    return {"Authorization": "Bearer " + token_for(org_id=org_id, site_id=site_id, user_id=user_id)}
+
+
+HEADERS = headers_for()
+PRINCIPAL = Principal(org_id=ORG_ID, site_id=SITE_ID, user_id=USER_ID)
 
 results: list[str] = []
 
@@ -168,24 +192,34 @@ def check_errors(client: TestClient) -> None:
         return response.json()["detail"]["code"]
 
     assert code(client.get(f"/api/taxonomy/tags/{UNKNOWN_ID}", headers=HEADERS)) == "tag_not_found"
-    assert client.get(f"/api/taxonomy/tags/{tag_id}", headers={**HEADERS, "X-Org-Id": OTHER_ORG_ID}).status_code == 403
+    # 跨组织按 404 处理，不泄露别家标签是否存在
+    foreign = headers_for(org_id=OTHER_ORG_ID)
+    assert code(client.get(f"/api/taxonomy/tags/{tag_id}", headers=foreign)) == "tag_not_found"
     assert client.get(f"/api/taxonomy/tags/{tag_id}?version=99", headers=HEADERS).status_code == 422
     assert client.get(f"/api/taxonomy/tags/{tag_id}?version=0", headers=HEADERS).status_code == 422
     assert client.patch(
         f"/api/taxonomy/tags/{tag_id}", json={"name": None}, headers=HEADERS
     ).status_code == 422
-    assert client.get(f"/api/taxonomy/tags/{tag_id}").status_code == 401
+    assert code(client.get(f"/api/taxonomy/tags/{tag_id}")) == "auth_required"
+    assert code(client.get(f"/api/taxonomy/tags/{tag_id}", headers={"Authorization": "Bearer bad"})) == "token_invalid"
+    expired = {"Authorization": "Bearer " + token_for(exp_delta=-60)}
+    assert code(client.get(f"/api/taxonomy/tags/{tag_id}", headers=expired)) == "token_expired"
+    forged = {**HEADERS, "X-Org-Id": OTHER_ORG_ID, "X-Site-Id": OTHER_ORG_ID}
+    assert client.get(f"/api/taxonomy/tags/{tag_id}", headers=forged).status_code == 200
     conflict = client.patch(
         f"/api/taxonomy/tags/{tag_id}", json={"name": "过期写", "expected_version": 7}, headers=HEADERS
     )
     assert conflict.status_code == 409 and code(conflict) == "version_conflict"
-    report("error_paths", "401/403/404/409/422")
+    report("error_paths", "401 auth_required/token_invalid/token_expired, 404, 409, 422")
 
 
 def check_concurrency(engine) -> None:
     payload = {"name": "并发候选"}
     tag_id = None
-    with TestClient(create_app(engine=engine, settings=Settings(database_url=str(engine.url), sql_echo=False, history_page_size=100))) as client:
+    settings = Settings(
+        database_url=str(engine.url), sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
+    )
+    with TestClient(create_app(engine=engine, settings=settings)) as client:
         tag_id = create_tag(client)
         barrier = threading.Barrier(2)
         outcomes: list[str] = []
@@ -199,8 +233,7 @@ def check_concurrency(engine) -> None:
                     lambda session: update_tag(
                         session,
                         tag_id=tag_id,
-                        org_id=ORG_ID,
-                        user_id=USER_ID,
+                        principal=PRINCIPAL,
                         payload=TagUpdate(name=name, expected_version=1),
                         expected_version=1,
                     ),
@@ -274,7 +307,9 @@ def main() -> int:
     engine = create_engine_from_url(url)
     try:
         check_migration(engine, workdir)
-        settings = Settings(database_url=url, sql_echo=False, history_page_size=100)
+        settings = Settings(
+            database_url=url, sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
+        )
         with TestClient(create_app(engine=engine, settings=settings)) as client:
             check_ac1(client)
             check_ac2(client)

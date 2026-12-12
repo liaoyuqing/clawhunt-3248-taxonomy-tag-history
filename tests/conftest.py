@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from app.config import Settings
 from app.db import create_engine_from_url
 from app.main import create_app
 from app.models import Base
+from app.security import encode_token
 
 ORG_ID = "11111111-1111-4111-8111-111111111111"
 SITE_ID = "22222222-2222-4222-8222-222222222222"
@@ -29,10 +31,34 @@ OTHER_ORG_ID = "44444444-4444-4444-8444-444444444444"
 OTHER_SITE_ID = "55555555-5555-4555-8555-555555555555"
 OTHER_USER_ID = "66666666-6666-4666-8666-666666666666"
 PG_SCHEMA = "ch3248_test"
+# 只用于测试的固定密钥，长度需通过 create_app 的最小长度校验；生产密钥只从环境变量读。
+JWT_SECRET = "unit-test-secret-value-not-for-production"
 
 
-def headers(org_id: str = ORG_ID, site_id: str = SITE_ID, user_id: str = USER_ID) -> dict[str, str]:
-    return {"X-Org-Id": org_id, "X-Site-Id": site_id, "X-User-Id": user_id}
+def make_token(
+    *,
+    org_id: str = ORG_ID,
+    site_id: str = SITE_ID,
+    user_id: str = USER_ID,
+    exp_delta: int = 3600,
+    nbf_delta: int | None = None,
+    secret: str = JWT_SECRET,
+) -> str:
+    now = int(time.time())
+    claims = {"sub": user_id, "org_id": org_id, "site_id": site_id, "exp": now + exp_delta, "iat": now}
+    if nbf_delta is not None:
+        claims["nbf"] = now + nbf_delta
+    return encode_token(claims, secret)
+
+
+def headers(
+    org_id: str = ORG_ID,
+    site_id: str = SITE_ID,
+    user_id: str = USER_ID,
+    *,
+    token: str | None = None,
+) -> dict[str, str]:
+    return {"Authorization": "Bearer " + (token if token is not None else make_token(org_id=org_id, site_id=site_id, user_id=user_id))}
 
 
 def create_tag(client: TestClient, **overrides) -> str:
@@ -73,7 +99,9 @@ def sqlite_engine(tmp_path):
 
 @pytest.fixture()
 def client(sqlite_engine):
-    settings = Settings(database_url=str(sqlite_engine.url), sql_echo=False, history_page_size=100)
+    settings = Settings(
+        database_url=str(sqlite_engine.url), sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
+    )
     with TestClient(create_app(engine=sqlite_engine, settings=settings)) as test_client:
         yield test_client
 
@@ -129,7 +157,9 @@ def pg_engine(pg_url: str):
 
 @pytest.fixture()
 def pg_client(pg_engine):
-    settings = Settings(database_url=str(pg_engine.url), sql_echo=False, history_page_size=100)
+    settings = Settings(
+        database_url=str(pg_engine.url), sql_echo=False, history_page_size=100, jwt_secret=JWT_SECRET
+    )
     with TestClient(create_app(engine=pg_engine, settings=settings)) as test_client:
         yield test_client
 

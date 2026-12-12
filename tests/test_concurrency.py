@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import threading
 
-from conftest import ORG_ID, USER_ID, create_tag, headers
+from conftest import ORG_ID, SITE_ID, USER_ID, create_tag, headers
 
 from app.db import run_write
+from app.deps import Principal
 from app.errors import VersionConflictError
 from app.schemas import TagUpdate
 from app.service import update_tag
+
+
+PRINCIPAL = Principal(org_id=ORG_ID, site_id=SITE_ID, user_id=USER_ID)
 
 
 def _attempt_update(engine, tag_id: str, name: str, expected_version: int | None):
@@ -19,8 +23,7 @@ def _attempt_update(engine, tag_id: str, name: str, expected_version: int | None
             lambda session: update_tag(
                 session,
                 tag_id=tag_id,
-                org_id=ORG_ID,
-                user_id=USER_ID,
+                principal=PRINCIPAL,
                 payload=payload,
                 expected_version=expected_version,
             ),

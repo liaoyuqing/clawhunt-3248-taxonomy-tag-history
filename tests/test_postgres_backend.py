@@ -8,10 +8,11 @@ import threading
 
 import pytest
 import sqlalchemy as sa
-from conftest import ORG_ID, PG_SCHEMA, USER_ID, create_tag, headers, patch_tag
+from conftest import ORG_ID, PG_SCHEMA, SITE_ID, USER_ID, create_tag, headers, patch_tag
 from sqlalchemy import text
 
 from app.db import run_write
+from app.deps import Principal
 from app.errors import VersionConflictError
 from app.schemas import TagUpdate
 from app.service import update_tag
@@ -74,6 +75,7 @@ def test_pg_full_version_flow_and_snapshot(pg_client):
 
 def test_pg_concurrent_writers_serialized_by_row_lock(pg_client, pg_engine):
     tag_id = create_tag(pg_client, name="PG并发标签")
+    principal = Principal(org_id=ORG_ID, site_id=SITE_ID, user_id=USER_ID)
 
     def attempt(name: str):
         payload = TagUpdate(name=name, expected_version=1)
@@ -83,8 +85,7 @@ def test_pg_concurrent_writers_serialized_by_row_lock(pg_client, pg_engine):
                 lambda session: update_tag(
                     session,
                     tag_id=tag_id,
-                    org_id=ORG_ID,
-                    user_id=USER_ID,
+                    principal=principal,
                     payload=payload,
                     expected_version=1,
                 ),

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from app import schemas, service
 from app.db import run_read, run_write
-from app.deps import Caller, get_caller
+from app.deps import Principal, get_principal
 from app.errors import InvalidVersionError, NotFoundError
 
 router = APIRouter(prefix="/api/taxonomy/tags", tags=["taxonomy"])
@@ -51,17 +51,11 @@ def _parse_if_match(raw: str | None) -> int | None:
 def create_tag(
     payload: schemas.TagCreate,
     request: Request,
-    caller: Caller = Depends(get_caller),
+    principal: Principal = Depends(get_principal),
 ) -> schemas.TagView:
     return run_write(
         _engine(request),
-        lambda session: service.create_tag(
-            session,
-            org_id=caller.org_id,
-            site_id=caller.site_id,
-            user_id=caller.user_id,
-            payload=payload,
-        ),
+        lambda session: service.create_tag(session, principal=principal, payload=payload),
     )
 
 
@@ -71,7 +65,7 @@ def get_tag_history(
     request: Request,
     limit: int | None = Query(default=None, ge=1, le=500, description="默认取配置 HISTORY_PAGE_SIZE"),
     offset: int = Query(default=0, ge=0),
-    caller: Caller = Depends(get_caller),
+    principal: Principal = Depends(get_principal),
 ) -> schemas.HistoryResponse:
     engine = _engine(request)
     page_size = limit if limit is not None else request.app.state.settings.history_page_size
@@ -80,7 +74,7 @@ def get_tag_history(
         lambda session: service.list_history(
             session,
             tag_id=_tag_id(tag_id),
-            org_id=caller.org_id,
+            principal=principal,
             limit=page_size,
             offset=offset,
         ),
@@ -92,16 +86,18 @@ def get_tag(
     tag_id: str,
     request: Request,
     version: int | None = Query(default=None, ge=1, description="不传返回当前版本，传则返回该版本快照"),
-    caller: Caller = Depends(get_caller),
+    principal: Principal = Depends(get_principal),
 ) -> schemas.TagView:
     engine = _engine(request)
     resolved = _tag_id(tag_id)
     if version is None:
-        return run_read(engine, lambda session: service.get_tag_view(session, tag_id=resolved, org_id=caller.org_id))
+        return run_read(
+            engine, lambda session: service.get_tag_view(session, tag_id=resolved, principal=principal)
+        )
     return run_read(
         engine,
         lambda session: service.resolve_snapshot(
-            session, tag_id=resolved, org_id=caller.org_id, version=version
+            session, tag_id=resolved, principal=principal, version=version
         ),
     )
 
@@ -112,7 +108,7 @@ def update_tag(
     payload: schemas.TagUpdate,
     request: Request,
     if_match: str | None = Header(default=None, alias="If-Match"),
-    caller: Caller = Depends(get_caller),
+    principal: Principal = Depends(get_principal),
 ) -> schemas.TagUpdateResponse:
     engine = _engine(request)
     resolved = _tag_id(tag_id)
@@ -127,8 +123,7 @@ def update_tag(
         lambda session: service.update_tag(
             session,
             tag_id=resolved,
-            org_id=caller.org_id,
-            user_id=caller.user_id,
+            principal=principal,
             payload=payload,
             expected_version=expected,
         ),
@@ -140,10 +135,10 @@ def update_tag(
 def delete_tag(
     tag_id: str,
     request: Request,
-    caller: Caller = Depends(get_caller),
+    principal: Principal = Depends(get_principal),
 ) -> schemas.DeleteResponse:
     engine = _engine(request)
     return run_write(
         engine,
-        lambda session: service.delete_tag(session, tag_id=_tag_id(tag_id), org_id=caller.org_id),
+        lambda session: service.delete_tag(session, tag_id=_tag_id(tag_id), principal=principal),
     )

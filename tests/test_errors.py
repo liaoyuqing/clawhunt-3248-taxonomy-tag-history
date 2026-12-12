@@ -27,14 +27,16 @@ def test_error_404_for_unknown_or_malformed_ids(client):
     assert client.delete(f"/api/taxonomy/tags/{UNKNOWN_ID}", headers=headers()).status_code == 404
 
 
-def test_error_403_when_tag_belongs_to_another_org(client):
+def test_error_404_when_tag_belongs_to_another_org(client):
+    """跨组织访问与不存在同样返回 404，不泄露别家标签是否存在。"""
     tag_id = create_tag(client)
     foreign = headers(org_id=OTHER_ORG_ID)
-    assert error_code(client.get(f"/api/taxonomy/tags/{tag_id}", headers=foreign)) == "org_forbidden"
-    assert error_code(client.get(f"/api/taxonomy/tags/{tag_id}/history", headers=foreign)) == "org_forbidden"
+    assert error_code(client.get(f"/api/taxonomy/tags/{tag_id}", headers=foreign)) == "tag_not_found"
+    assert error_code(client.get(f"/api/taxonomy/tags/{tag_id}/history", headers=foreign)) == "tag_not_found"
     assert error_code(
         client.patch(f"/api/taxonomy/tags/{tag_id}", json={"name": "越权改名"}, headers=foreign)
-    ) == "org_forbidden"
+    ) == "tag_not_found"
+    assert error_code(client.delete(f"/api/taxonomy/tags/{tag_id}", headers=foreign)) == "tag_not_found"
 
 
 def test_error_404_after_soft_delete(client):
@@ -112,16 +114,19 @@ def test_error_409_when_deleting_parent_with_children(client):
     assert client.get(f"/api/taxonomy/tags/{child}", headers=headers()).status_code == 200
 
 
-def test_error_401_and_422_for_identity_headers(client):
+def test_error_401_for_missing_or_malformed_authorization(client):
     tag_id = create_tag(client)
-    assert client.get(f"/api/taxonomy/tags/{tag_id}").status_code == 401
-    assert error_code(client.get(f"/api/taxonomy/tags/{tag_id}")) == "missing_identity"
-    partial = {"X-Org-Id": ORG_ID, "X-Site-Id": SITE_ID}
-    assert client.get(f"/api/taxonomy/tags/{tag_id}", headers=partial).status_code == 401
-    malformed = {"X-Org-Id": "nope", "X-Site-Id": SITE_ID, "X-User-Id": USER_ID}
-    bad = client.get(f"/api/taxonomy/tags/{tag_id}", headers=malformed)
-    assert bad.status_code == 422
-    assert error_code(bad) == "invalid_identity"
+    no_token = client.get(f"/api/taxonomy/tags/{tag_id}")
+    assert no_token.status_code == 401
+    assert error_code(no_token) == "auth_required"
+    # 只有身份请求头、没有令牌：必须 401，不能回退到请求头身份。
+    header_only = client.get(f"/api/taxonomy/tags/{tag_id}", headers={"X-Org-Id": ORG_ID, "X-Site-Id": SITE_ID})
+    assert header_only.status_code == 401
+    assert error_code(header_only) == "auth_required"
+    for value in ["Token abc", "Bearer", "Bearer not-a-jwt", "Basic abc"]:
+        bad = client.get(f"/api/taxonomy/tags/{tag_id}", headers={"Authorization": value})
+        assert bad.status_code == 401, value
+        assert error_code(bad) == "token_invalid", value
 
 
 def test_if_match_header_paths(client):

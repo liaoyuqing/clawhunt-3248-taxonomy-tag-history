@@ -10,8 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import schemas
+from app.deps import Principal
 from app.errors import (
-    ForbiddenError,
     HasChildrenError,
     InvalidParentError,
     InvalidVersionError,
@@ -41,12 +41,11 @@ def _snapshot(tag: TaxonomyTag) -> dict[str, Any]:
     }
 
 
-def _load_tag(session: Session, tag_id: str, org_id: str) -> TaxonomyTag:
+def _load_tag(session: Session, tag_id: str, principal: Principal) -> TaxonomyTag:
     tag = session.get(TaxonomyTag, tag_id)
-    if tag is None or tag.deleted_at is not None:
+    # 跨组织与不存在返回同一个 404：不泄露别家标签是否存在。
+    if tag is None or tag.deleted_at is not None or tag.org_id != principal.org_id:
         raise NotFoundError("标签不存在或已删除")
-    if tag.org_id != org_id:
-        raise ForbiddenError("标签不属于当前组织")
     return tag
 
 
@@ -134,8 +133,9 @@ def _translate_integrity(exc: IntegrityError) -> Exception:
 
 
 def create_tag(
-    session: Session, *, org_id: str, site_id: str, user_id: str, payload: schemas.TagCreate
+    session: Session, *, principal: Principal, payload: schemas.TagCreate
 ) -> schemas.TagView:
+    org_id, site_id, user_id = principal.org_id, principal.site_id, principal.user_id
     _assert_name_free(session, org_id, site_id, payload.name)
     if payload.parent_id is not None:
         _validate_parent(session, org_id, site_id, payload.parent_id, tag_id=None)
@@ -164,17 +164,14 @@ def update_tag(
     session: Session,
     *,
     tag_id: str,
-    org_id: str,
-    user_id: str,
+    principal: Principal,
     payload: schemas.TagUpdate,
     expected_version: int | None,
 ) -> UpdateOutcome:
     stmt = select(TaxonomyTag).where(TaxonomyTag.id == tag_id).with_for_update()
     tag = session.execute(stmt).scalar_one_or_none()
-    if tag is None or tag.deleted_at is not None:
+    if tag is None or tag.deleted_at is not None or tag.org_id != principal.org_id:
         raise NotFoundError("标签不存在或已删除")
-    if tag.org_id != org_id:
-        raise ForbiddenError("标签不属于当前组织")
 
     base_version = tag.version if expected_version is None else expected_version
     if base_version != tag.version:
@@ -244,7 +241,7 @@ def update_tag(
         before_aliases=before["aliases"],
         changed_fields=list(changed),
         created_at=now,
-        created_by=user_id,
+        created_by=principal.user_id,
         updated_at=now,
     )
     session.add(history)
@@ -257,13 +254,15 @@ def update_tag(
     return UpdateOutcome(tag=tag, view=view, changed_fields=changed)
 
 
-def get_tag_view(session: Session, *, tag_id: str, org_id: str) -> schemas.TagView:
-    tag = _load_tag(session, tag_id, org_id)
+def get_tag_view(session: Session, *, tag_id: str, principal: Principal) -> schemas.TagView:
+    tag = _load_tag(session, tag_id, principal)
     return _current_view(tag, last_author=_last_history_author(session, tag.id))
 
 
-def resolve_snapshot(session: Session, *, tag_id: str, org_id: str, version: int) -> schemas.TagView:
-    tag = _load_tag(session, tag_id, org_id)
+def resolve_snapshot(
+    session: Session, *, tag_id: str, principal: Principal, version: int
+) -> schemas.TagView:
+    tag = _load_tag(session, tag_id, principal)
     if version < 1 or version > tag.version:
         raise InvalidVersionError(f"version 必须在 1 到 {tag.version} 之间")
     if version == tag.version:
@@ -323,9 +322,9 @@ def resolve_snapshot(session: Session, *, tag_id: str, org_id: str, version: int
 
 
 def list_history(
-    session: Session, *, tag_id: str, org_id: str, limit: int, offset: int
+    session: Session, *, tag_id: str, principal: Principal, limit: int, offset: int
 ) -> schemas.HistoryResponse:
-    tag = _load_tag(session, tag_id, org_id)
+    tag = _load_tag(session, tag_id, principal)
     total = session.execute(
         select(sa.func.count()).select_from(TaxonomyTagHistory).where(TaxonomyTagHistory.tag_id == tag.id)
     ).scalar_one()
@@ -364,8 +363,8 @@ def list_history(
     )
 
 
-def delete_tag(session: Session, *, tag_id: str, org_id: str) -> schemas.DeleteResponse:
-    tag = _load_tag(session, tag_id, org_id)
+def delete_tag(session: Session, *, tag_id: str, principal: Principal) -> schemas.DeleteResponse:
+    tag = _load_tag(session, tag_id, principal)
     children = session.execute(
         select(sa.func.count())
         .select_from(TaxonomyTag)

@@ -1,47 +1,42 @@
-﻿
+
 ### 1. 新建标签
-curl -X POST http://127.0.0.1:8123/api/taxonomy/tags -H Content-Type: application/json -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 -d @E:\Temp\taxonomy-curl-0b255aa9027a42d3b1e9d8b94e8cc2f0\create.json
-{"id":"04783a31-f33f-4da1-a963-89fd87e7324f","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":1,"name":"会员等级","definition":"会员成长体系等级","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T05:08:24.014368Z","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T05:08:24.014368Z","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T05:08:24.014368Z","deleted_at":null}
+{"id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":1,"name":"会员等级","definition":"会员成长体系等级","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T06:04:49.696208Z","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T06:04:49.696208Z","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T06:04:49.696208Z","deleted_at":null}
 [HTTP 201]
 
 ### 2. 修改定义（version 1 -> 2）
-curl -X PATCH http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f -H Content-Type: application/json -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 -d @E:\Temp\taxonomy-curl-0b255aa9027a42d3b1e9d8b94e8cc2f0\patch1.json
-{"id":"04783a31-f33f-4da1-a963-89fd87e7324f","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":2,"name":"会员等级","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T05:08:24.439889","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T05:08:24.014368","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T05:08:24.439889","deleted_at":null,"changed_fields":["definition"]} [HTTP 200]
+{"id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":2,"name":"会员等级","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T06:04:50.251343","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T06:04:49.696208","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T06:04:50.251343","deleted_at":null,"changed_fields":["definition"]} [HTTP 200]
 
 ### 3. 再改一次名称（version 2 -> 3）
-curl -X PATCH http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f -H Content-Type: application/json -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 -d @E:\Temp\taxonomy-curl-0b255aa9027a42d3b1e9d8b94e8cc2f0\patch2.json
-{"id":"04783a31-f33f-4da1-a963-89fd87e7324f","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":3,"name":"会员等级V3","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T05:08:24.596112","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T05:08:24.014368","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T05:08:24.596112","deleted_at":null,"changed_fields":["name"]} [HTTP 200]
+{"id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":3,"name":"会员等级V3","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T06:04:50.454270","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T06:04:49.696208","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T06:04:50.454270","deleted_at":null,"changed_fields":["name"]} [HTTP 200]
 
 ### 4. 历史列表（时间倒序）
-curl -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f/history
-{"tag_id":"04783a31-f33f-4da1-a963-89fd87e7324f","current_version":3,"total":2,"items":[{"id":"b8a47393-5bfa-46dd-8e84-8acd6c0f3949","tag_id":"04783a31-f33f-4da1-a963-89fd87e7324f","version":3,"name":"会员等级V3","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"before_name":"会员等级","before_definition":"会员成长体系等级（含付费会员）","before_parent_id":null,"before_aliases":["等级","vip"],"changed_fields":["name"],"changed_at":"2026-12-12T05:08:24.596112","changed_by":"33333333-3333-4333-8333-333333333333"},{"id":"98ac39f9-56f8-4a73-bfcc-a9f37ddc2a38","tag_id":"04783a31-f33f-4da1-a963-89fd87e7324f","version":2,"name":"会员等级","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"before_name":"会员等级","before_definition":"会员成长体系等级","before_parent_id":null,"before_aliases":["等级","vip"],"changed_fields":["definition"],"changed_at":"2026-12-12T05:08:24.439889","changed_by":"33333333-3333-4333-8333-333333333333"}]} [HTTP 200]
+{"tag_id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","current_version":3,"total":2,"items":[{"id":"b7f7de9b-b0f0-4836-a26a-afdd5456075e","tag_id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","version":3,"name":"会员等级V3","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"before_name":"会员等级","before_definition":"会员成长体系等级（含付费会员）","before_parent_id":null,"before_aliases":["等级","vip"],"changed_fields":["name"],"changed_at":"2026-12-12T06:04:50.454270","changed_by":"33333333-3333-4333-8333-333333333333"},{"id":"e8c1c0f3-d93d-462f-bff6-8a039b1bc073","tag_id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","version":2,"name":"会员等级","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"before_name":"会员等级","before_definition":"会员成长体系等级","before_parent_id":null,"before_aliases":["等级","vip"],"changed_fields":["definition"],"changed_at":"2026-12-12T06:04:50.251343","changed_by":"33333333-3333-4333-8333-333333333333"}]} [HTTP 200]
 
 ### 5. 版本快照 version=2
-curl -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f?version=2
-{"id":"04783a31-f33f-4da1-a963-89fd87e7324f","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":2,"name":"会员等级","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":false,"changed_at":"2026-12-12T05:08:24.439889","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T05:08:24.014368","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T05:08:24.596112","deleted_at":null} [HTTP 200]
+{"id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":2,"name":"会员等级","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":false,"changed_at":"2026-12-12T06:04:50.251343","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T06:04:49.696208","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T06:04:50.454270","deleted_at":null} [HTTP 200]
 
 ### 6. 过期版本写入被拒 409
-curl -X PATCH http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f -H Content-Type: application/json -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 -d @E:\Temp\taxonomy-curl-0b255aa9027a42d3b1e9d8b94e8cc2f0\stale.json
 {"detail":{"code":"version_conflict","message":"版本冲突：当前版本为 3，请求基于 1"}} [HTTP 409]
 
 ### 7. 版本越界 422
-curl -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f?version=99
 {"detail":{"code":"invalid_version","message":"version 必须在 1 到 3 之间"}} [HTTP 422]
 
-### 8. 跨组织 403
-curl -H X-Org-Id: 44444444-4444-4444-8444-444444444444 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f
-{"detail":{"code":"org_forbidden","message":"标签不属于当前组织"}} [HTTP 403]
-
-### 9. 不存在的 id 404
-curl -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 http://127.0.0.1:8123/api/taxonomy/tags/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+### 8. 跨组织 404（不泄露存在性）
 {"detail":{"code":"tag_not_found","message":"标签不存在或已删除"}} [HTTP 404]
 
-### 10. 软删除
-curl -X DELETE http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333
-{"id":"04783a31-f33f-4da1-a963-89fd87e7324f","deleted_at":"2026-12-12T05:08:25.014787Z"} [HTTP 200]
+### 9. 不存在的 id 404
+{"detail":{"code":"tag_not_found","message":"标签不存在或已删除"}} [HTTP 404]
 
-### 11. 删除后查询 404
-curl -H X-Org-Id: 11111111-1111-4111-8111-111111111111 -H X-Site-Id: 22222222-2222-4222-8222-222222222222 -H X-User-Id: 33333333-3333-4333-8333-333333333333 http://127.0.0.1:8123/api/taxonomy/tags/04783a31-f33f-4da1-a963-89fd87e7324f
+### 10. 无令牌 401 auth_required
+{"detail":{"code":"auth_required","message":"缺少 Authorization: Bearer 令牌"}} [HTTP 401]
+
+### 11. 伪造 X-Org-Id + 有效令牌仍按 claims 取作用域
+{"id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","org_id":"11111111-1111-4111-8111-111111111111","site_id":"22222222-2222-4222-8222-222222222222","version":3,"name":"会员等级V3","definition":"会员成长体系等级（含付费会员）","parent_id":null,"aliases":["等级","vip"],"is_current":true,"changed_at":"2026-12-12T06:04:50.454270","changed_by":"33333333-3333-4333-8333-333333333333","created_at":"2026-12-12T06:04:49.696208","created_by":"33333333-3333-4333-8333-333333333333","updated_at":"2026-12-12T06:04:50.454270","deleted_at":null} [HTTP 200]
+
+### 12. 软删除
+{"id":"3ba7d781-ce12-4d08-877d-a8ee343b48fa","deleted_at":"2026-12-12T06:04:51.902837Z"} [HTTP 200]
+
+### 13. 删除后查询 404
 {"detail":{"code":"tag_not_found","message":"标签不存在或已删除"}} [HTTP 404]
 
 ### done
